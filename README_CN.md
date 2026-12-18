@@ -683,12 +683,17 @@ python3 -c "import json,pathlib; d=json.loads(pathlib.Path('~/.wda-oauth.json').
 
 ## 自动续签
 
-免费 Apple 开发者证书 7 天过期。设置自动续签：
+免费 Apple 开发者签名 7 天过期。设置自动续签：
 
 ```bash
 crontab -e
-0 3 */6 * * cd ~/Desktop/wda-iphone-use && bash scripts/renew_wda.sh >> /tmp/wda_renew.log 2>&1
+0 18 */6 * * cd ~/Desktop/wda-iphone-use && bash scripts/renew_wda.sh >> /tmp/wda_renew.log 2>&1
 ```
+
+两件我们踩过的坑：
+
+- **要在过期之前续，不然每周都得去点「信任」。** 免费号的描述文件没过期之前，Xcode 一直复用本地缓存的那份，第 6 天重编等于没编；第 7 天它照样过期，手机上这个开发者名下的 App 全过期了，iOS 就把「开发者 App」的信任清掉。现在 `renew_wda.sh` 和 `wda_renew()` 会先删掉本地那份 7 天的描述文件，Xcode 就趁旧的还没过期领一份新的。iOS 26.4 上实测：这样续完，WDA 直接起来，没再要点信任。
+- **续签后头一回启动，手机要你输一次锁屏密码。** 新装的 runner 要开自动化，iOS 先要密码；没人输就报 `Timed out while enabling automation mode`。之后再重启同一份不会再要。所以上面那行定在傍晚，不定在凌晨三点。
 
 ## VPS 部署方案（不需要 Mac 一直开着）
 

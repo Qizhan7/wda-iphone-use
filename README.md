@@ -696,13 +696,18 @@ python3 -c "import json,pathlib; d=json.loads(pathlib.Path('~/.wda-oauth.json').
 
 ## Auto-Renewal Cron
 
-Free Apple Developer certificates expire every 7 days. Set up auto-renewal:
+Free Apple Developer signatures expire every 7 days. Set up auto-renewal:
 
 ```bash
-# Add to crontab (runs every 6 days at 3 AM)
+# Add to crontab (every 6 days at 6 PM, a time you're usually near your phone)
 crontab -e
-0 3 */6 * * cd ~/Desktop/wda-iphone-use && bash scripts/renew_wda.sh >> /tmp/wda_renew.log 2>&1
+0 18 */6 * * cd ~/Desktop/wda-iphone-use && bash scripts/renew_wda.sh >> /tmp/wda_renew.log 2>&1
 ```
+
+Two things we learned the hard way:
+
+- **Renew before it expires, or you'll be tapping Trust every week.** Xcode keeps reusing its cached free-team profile until that profile has expired, so a plain rebuild on day 6 changes nothing. On day 7 the profile runs out, and once every app from your developer account on the phone has an expired profile, iOS drops the Developer App trust. `renew_wda.sh` and `wda_renew()` now delete the cached 7-day profile first, so Xcode issues a fresh one while the old one is still valid. Tested on iOS 26.4: renewed this way, WDA came back up with no Trust prompt.
+- **The first start after a renewal asks for the phone passcode once.** iOS wants it before a newly installed runner can turn on automation; without it you get `Timed out while enabling automation mode`. Restarting the same build afterwards doesn't ask. That's why the cron line above runs in the evening, not at 3 AM.
 
 ## VPS Deployment (no Mac needed after initial setup)
 

@@ -1115,6 +1115,10 @@ def _patch_pymobiledevice3_dtx():
 
 
 _LOG_HINTS = [
+    (("enabling automation mode",),
+     "The iPhone is waiting for its passcode before it allows automation. iOS asks once, the first time WDA starts "
+     "after it was (re)installed, e.g. right after wda_renew(). Enter the passcode on the phone and run wda_start() "
+     "again; later restarts of the same build don't ask."),
     (("has not been explicitly trusted", "Certificate is not trusted"),
      "The developer certificate is not trusted on the iPhone yet. On the phone: Settings > General > "
      "VPN & Device Management > your Apple ID under Developer App > Trust. Then run wda_start() again."),
@@ -1281,17 +1285,61 @@ def wda_start() -> str:
     return out
 
 
+_PROFILE_DIRS = [
+    os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Profiles"),
+    os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles"),
+]
+
+
+def _drop_free_profile(bundle_id: str) -> int:
+    """Delete the cached free-team (7-day) profile for bundle_id so the next -allowProvisioningUpdates
+    build gets a fresh one. Without this, Xcode keeps reusing the cached profile until it has expired,
+    so renewing early is a no-op and the old one runs out first. Once every app from the developer on the
+    phone has an expired profile, iOS drops the Developer App trust and you have to tap Trust again.
+    Renewing while the old profile is still valid keeps the trust. Paid-team profiles (longer than 7 days)
+    are left alone. Returns how many files were removed."""
+    import plistlib
+    from datetime import timedelta
+    gone = 0
+    for d in _PROFILE_DIRS:
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            if not name.endswith(".mobileprovision"):
+                continue
+            path = os.path.join(d, name)
+            try:
+                raw = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True, timeout=20).stdout
+                info = plistlib.loads(raw)
+            except Exception:
+                continue
+            if info.get("Name") != f"iOS Team Provisioning Profile: {bundle_id}":
+                continue
+            made, ends = info.get("CreationDate"), info.get("ExpirationDate")
+            if made and ends and ends - made > timedelta(days=8):
+                continue
+            try:
+                os.remove(path)
+                gone += 1
+            except OSError:
+                pass
+    return gone
+
+
 @_tool(annotations=_DESTRUCTIVE)
 def wda_renew() -> str:
-    """Rebuild WDA to renew 7-day signing (2-3 min)."""
+    """Rebuild WDA to renew 7-day signing (2-3 min). Run it a day or so before the old signature expires;
+    the first wda_start() afterwards asks for the phone passcode once."""
     problem = _project_dir_problem()
     if problem:
         return f"WDA renewal FAILED: {problem}"
+    _drop_free_profile(WDA_BUNDLE_ID)
     cmd = (f"cd {shlex.quote(WDA_PROJECT_DIR)} && xcodebuild build-for-testing -project WebDriverAgent.xcodeproj "
            f"-scheme WebDriverAgentRunner -destination 'id={WDA_DEVICE_ID}' -allowProvisioningUpdates")
     result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=300)
     if "BUILD SUCCEEDED" in result.stdout:
-        return "WDA renewal SUCCEEDED. Run wda_start() to restart."
+        return ("WDA renewal SUCCEEDED. Run wda_start() to restart; this first start after a renewal asks for "
+                "the phone passcode once, so do it while the phone is at hand.")
     hint = _explain_run_log(result.stdout + result.stderr)
     err = result.stderr[-500:] if result.stderr else result.stdout[-500:]
     return f"WDA renewal FAILED: {hint or err}"
